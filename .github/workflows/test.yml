@@ -30,6 +30,8 @@ jobs:
           grep -v -E '^\s*(#|$)' .github/apt-packages | xargs sudo apt-get install -y --no-install-recommends
 
       - name: Get StaticCheck
+        env:
+          GOTOOLCHAIN: auto # staticcheck may need a newer Go than the one in go.mod
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
 
       - name: Gomod
