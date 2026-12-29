@@ -1,26 +1,59 @@
 name: Bump version
 on:
-  workflow_dispatch:
   workflow_run:
     workflows: ["Run tests"]
-    types:
-      - completed
-    branches:
-      - main
-      - master
+    types: [completed]
+    branches: [main, master]
+
+permissions:
+  contents: write
 
 jobs:
   version:
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
     steps:
-      - name: Checkout
+      - name: Checkout tested commit
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
-      - name: Bump version and push tag
-        id: tag_version
+      - name: Install Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Install system packages # gorelease type-checks every package, including those that use cgo
+        if: ${{ hashFiles('.github/apt-packages') != '' }} # only for repos that list packages
+        run: |
+          sudo apt-get update
+          grep -v -E '^\s*(#|$)' .github/apt-packages | xargs sudo apt-get install -y --no-install-recommends
+
+      - name: Authenticate git for this repository # lets gorelease list tags of a private repository
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git config --global "http.$REPO_URL.extraheader" "AUTHORIZATION: basic $auth"
+
+      - name: Gorelease
+        id: release
+        env:
+          GOPRIVATE: github.com/iand  # read versions from GitHub, not the proxy's cached list
+        run: |
+          set -o pipefail
+          go install golang.org/x/exp/cmd/gorelease@v0.0.0-20261121134650-e1094eeca1b5
+          gorelease | tee "$RUNNER_TEMP/gorelease.txt"
+          echo "version=$(sed -n 's/^Suggested version: v\([^ ]*\).*/\1/p' "$RUNNER_TEMP/gorelease.txt")" >> "$GITHUB_OUTPUT"
+
+      - name: Tag release
+        if: ${{ steps.release.outputs.version != '' }}
         uses: mathieudutour/github-tag-action@v6.2
         env:
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          custom_tag: ${{ steps.release.outputs.version }}
+          commit_sha: ${{ github.event.workflow_run.head_sha }}

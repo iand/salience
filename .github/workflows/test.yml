@@ -7,6 +7,8 @@ on:
       - main
       - master
 name: Run tests
+env:
+  GOFLAGS: ${{ vars.GOFLAGS }} # only for repos that set this variable, for example to add build tags
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -20,6 +22,12 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: 'go.mod'
+
+      - name: Install system packages
+        if: ${{ hashFiles('.github/apt-packages') != '' }} # only for repos that list packages
+        run: |
+          sudo apt-get update
+          grep -v -E '^\s*(#|$)' .github/apt-packages | xargs sudo apt-get install -y --no-install-recommends
 
       - name: Get StaticCheck
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
@@ -66,15 +74,21 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Test
-        run: go test ./...
+      - name: Install system packages
+        if: ${{ matrix.os == 'ubuntu' && hashFiles('.github/apt-packages') != '' }} # only for repos that list packages
+        run: |
+          sudo apt-get update
+          grep -v -E '^\s*(#|$)' .github/apt-packages | xargs sudo apt-get install -y --no-install-recommends
+
+      - name: Test # -count=1 runs tests whose passes are in the restored build cache
+        run: go test -count=1 ./...
 
       - name: Test 32 bit
-        if: ${{ matrix.os != 'macos' }} # can't run 32 bit tests on OSX.
+        if: ${{ matrix.os != 'macos' && hashFiles('.github/no-test-386') == '' }} # can't run 32 bit tests on OSX; repos can opt out
         env:
           GOARCH: 386
-        run: go test ./...
+        run: go test -count=1 ./...
 
       - name: Test with race detector
         if: ${{ matrix.os == 'ubuntu' }} # speed things up. Windows and OSX VMs are slow
-        run: go test -race ./...
+        run: go test -count=1 -race ./...
